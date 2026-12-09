@@ -42,13 +42,35 @@ class Resize(ImageFilter):
 
 
 class Grayscale(ImageFilter):
+    def __init__(self, weights=(0.114, 0.587, 0.299)):
+        weights = np.asarray(weights, dtype=float)
+        if weights.shape != (3,) or not np.all(np.isfinite(weights)) or np.any(weights < 0):
+            raise ValueError("Grayscale requires three finite nonnegative BGR weights.")
+        total = weights.sum()
+        if not np.isfinite(total) or total <= 0:
+            raise ValueError("Grayscale weights must have a finite positive sum.")
+        self.weights = weights / total
+
     def apply_filter(self, image):
-        weights = np.array([0.114, 0.587, 0.299])
-        gray = np.dot(image[..., :3], weights).astype(np.uint8)
+        gray = np.dot(image[..., :3], self.weights).astype(np.uint8)
         return np.stack([gray, gray, gray], axis=-1)
 
 
+def _ellipse_mask(shape, radius):
+    if not np.isfinite(radius) or radius <= 0:
+        raise ValueError("Ellipse radius must be finite and positive.")
+    h, w = shape[:2]
+    y, x = np.ogrid[:h, :w]
+    center_y, center_x = h / 2, w / 2
+    distance = (x - center_x) ** 2 / center_x ** 2 + (y - center_y) ** 2 / center_y ** 2
+    return np.clip(distance / radius / radius, 0, 1)[..., None]
+
+
 class Antique(ImageFilter):
+    def __init__(self, vignette_strength=0.35, vignette_radius=1.0):
+        self.vignette_strength = np.clip(vignette_strength, 0, 1)
+        self.vignette_radius = vignette_radius
+
     def apply_filter(self, image):
         matrix = np.array([
             [0.131, 0.534, 0.272],
@@ -56,7 +78,11 @@ class Antique(ImageFilter):
             [0.189, 0.769, 0.393]
         ])
         sepia = np.dot(image, matrix.T)
-        return np.clip(sepia, 0, 255).astype(np.uint8)
+        sepia = np.clip(sepia, 0, 255)
+        if self.vignette_strength:
+            mask = _ellipse_mask(image.shape, self.vignette_radius)
+            sepia *= 1 - self.vignette_strength * mask
+        return sepia.astype(np.uint8)
 
 
 class Fade(ImageFilter):
@@ -104,28 +130,21 @@ class Infrared(ImageFilter):
 
 
 class Matte(ImageFilter):
+    def __init__(self, strength=1.0, radius=1.0):
+        self.strength = np.clip(strength, 0, 1)
+        self.radius = radius
+
     def apply_filter(self, image):
-        h, w = image.shape[:2]
-        Y, X = np.ogrid[:h, :w]
-        center_y, center_x = h / 2, w / 2
-        
-        dist = ((X - center_x) ** 2) / (w / 2) ** 2 + ((Y - center_y) ** 2) / (h / 2) ** 2
-        
-        mask = np.clip(dist, 0, 1)
-        mask_3d = np.stack([mask] * 3, axis=-1)
-        
-        white = np.ones_like(image) * 255
-        matted = image * (1 - mask_3d) + white * mask_3d
-        return matted.astype(np.uint8)
-
-
+        mask = self.strength * _ellipse_mask(image.shape, self.radius)
+        return (image * (1 - mask) + 255 * mask).astype(np.uint8)
 
 
 class Noise(ImageFilter):
-    def __init__(self, noise: float = 0.2, scratch_density: float = 0.03, seed: int = 40):
+    def __init__(self, noise: float = 0.2, scratch_density: float = 0.03, seed: int = 40, sepia_strength: float = 0.6):
         self.noise = noise
         self.scratch_density = scratch_density
         self.seed = seed
+        self.sepia_strength = np.clip(sepia_strength, 0, 1)
 
     @staticmethod
     def _draw_line(field: np.ndarray, x1: int, y1: int, x2: int, y2: int,
@@ -163,7 +182,8 @@ class Noise(ImageFilter):
         for _ in range(num_scratches):
             x1 = rng.integers(0, w)
             y1 = rng.integers(0, h)
-            length = rng.integers(int(h * 0.05), int(h * 0.40))
+            min_length = int(h * 0.05)
+            length = rng.integers(min_length, max(min_length + 1, int(h * 0.40)))
             angle = rng.uniform(-5, 5) * np.pi / 180.0
             x2 = int(x1 + length * np.sin(angle))
             y2 = int(y1 + length * np.cos(angle))
@@ -185,82 +205,92 @@ class Noise(ImageFilter):
 
         result = np.clip(result, 0, 255).astype(np.uint8)
 
-        sepia = Antique().apply_filter(result)
+        sepia = Antique(vignette_strength=0).apply_filter(result)
 
-        strength = 0.6
+        strength = self.sepia_strength
         final_result = result.astype(np.float32) * (1.0 - strength) + sepia * strength
 
         return np.clip(final_result, 0, 255).astype(np.uint8)
 
 
 class Neon(ImageFilter):
-    def apply_filter(self, image):
+    def __init__(self, line_width: float = 1.0, glow_strength: float = 1.0):
+        self.line_width = float(line_width)
+        self.glow_strength = float(glow_strength)
+        if not np.isfinite(self.line_width) or self.line_width <= 0:
+            raise ValueError("Neon line width must be finite and greater than 0.")
+        if not np.isfinite(self.glow_strength) or self.glow_strength < 0:
+            raise ValueError("Neon glow strength must be finite and at least 0.")
 
-        neon_gain = 50.2
-        neon_brightness = 0.6
-        neon_brightness_width = 10
+    @staticmethod
+    def _gaussian_blur(field: np.ndarray, sigma: float) -> np.ndarray:
+        radius = int(np.ceil(3 * sigma))
+        offsets = np.arange(-radius, radius + 1, dtype=np.float32)
+        kernel = np.exp(-0.5 * (offsets / sigma) ** 2)
+        kernel /= kernel.sum()
 
-        color_param = (255, 0, 139)
-        cb, cg, cr = map(float, color_param)
+        channel_padding = ((0, 0),) * (field.ndim - 2)
+        padded = np.pad(field, ((0, 0), (radius, radius)) + channel_padding, mode="edge")
+        horizontal = np.apply_along_axis(np.convolve, 1, padded, kernel, mode="valid")
+        padded = np.pad(horizontal, ((radius, radius), (0, 0)) + channel_padding, mode="edge")
+        return np.apply_along_axis(np.convolve, 0, padded, kernel, mode="valid")
 
-        if neon_gain <= 0:
-            raise ValueError(f"neon_gain должен быть > 0, получено: {neon_gain}")
-        if neon_brightness < 0:
-            raise ValueError(f"neon_brightness должен быть >= 0, получено: {neon_brightness}")
-        if neon_brightness_width < 1:
-            raise ValueError(f"neon_brightness_width должен быть >= 1, получено: {neon_brightness_width}")
-
-        img = image.astype(np.float32)
-        h, w = img.shape[:2]
-        
-        gray_img = Grayscale().apply_filter(img)
-        gray = gray_img[..., 0].astype(np.float32)
-
-        Kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
-        Ky = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], dtype=np.float32)
-
-        pad = np.pad(gray, 1, mode="edge")
+    @staticmethod
+    def _sobel(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        height, width = gray.shape
+        kernel_x = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32) / 4
+        kernel_y = kernel_x.T
+        padded = np.pad(gray, 1, mode="edge")
         gx = np.zeros_like(gray)
         gy = np.zeros_like(gray)
 
-        for dy in range(3):
-            for dx in range(3):
-                gx += Kx[dy, dx] * pad[dy:dy+h, dx:dx+w]
-                gy += Ky[dy, dx] * pad[dy:dy+h, dx:dx+w]
-        
-        magnitude = np.sqrt(gx * gx + gy * gy)
-        
-        mask = (magnitude > neon_gain).astype(np.float32)
+        for y in range(3):
+            for x in range(3):
+                pixels = padded[y:y + height, x:x + width]
+                gx += kernel_x[y, x] * pixels
+                gy += kernel_y[y, x] * pixels
+        return gx, gy
 
+    @staticmethod
+    def _contour_mask(gx: np.ndarray, gy: np.ndarray) -> np.ndarray:
+        magnitude = np.hypot(gx, gy)
+        # Сохраняем локальные максимумы поперёк контура, чтобы линии были тонкими.
+        direction = np.rint(np.arctan2(gy, gx) * (4 / np.pi)).astype(np.int8) % 4
+        height, width = magnitude.shape
+        padded = np.pad(magnitude, 1, mode="edge")
+        peaks = np.zeros_like(magnitude, dtype=bool)
 
-        sigma = max(1.0, float(neon_brightness_width))
-        neon_brightness_mask = mask * 0.4
-        current = mask
-        radius = max(1, int(sigma * 3))
+        for index, (dy, dx) in enumerate(((0, 1), (1, 1), (1, 0), (1, -1))):
+            ahead = padded[1 + dy:1 + dy + height, 1 + dx:1 + dx + width]
+            behind = padded[1 - dy:1 - dy + height, 1 - dx:1 - dx + width]
+            peaks |= (direction == index) & (magnitude >= ahead) & (magnitude > behind)
 
-        for r in range(1, radius + 1):
-            current_dilated = current.copy()
-            current_dilated[1:, :] = np.maximum(current_dilated[1:, :], current[:-1, :])
-            current_dilated[:-1, :] = np.maximum(current_dilated[:-1, :], current[1:, :])
-            current_dilated[:, 1:] = np.maximum(current_dilated[:, 1:], current[:, :-1])
-            current_dilated[:, :-1] = np.maximum(current_dilated[:, :-1], current[:, 1:])
-            current = current_dilated
+        low, high = 0.048, 0.185
+        strength = np.clip((magnitude - low) / (high - low), 0, 1) ** 0.65
+        return np.where(peaks, strength, 0)
 
-            weight = np.exp(-(r * r) / (2 * sigma * sigma)) * 0.4
-            neon_brightness_mask = np.maximum(neon_brightness_mask, current * weight)
+    def apply_filter(self, image: np.ndarray) -> np.ndarray:
+        img = image[..., :3].astype(np.float32) / 255
+        gray = img @ np.array([0.114, 0.587, 0.299], dtype=np.float32)
+        gx, gy = self._sobel(self._gaussian_blur(gray, 1.05))
+        contour = self._contour_mask(gx, gy)
 
+        cyan = np.array([1.0, 0.63, 0.035], dtype=np.float32)
+        colored_contour = contour[..., None] * cyan
 
-        edges = np.zeros_like(img)
-        edges[..., 0] = mask * cb
-        edges[..., 1] = mask * cg
-        edges[..., 2] = mask * cr
+        near_glow = 5.0 * self._gaussian_blur(colored_contour, 2.5)
+        far_glow = 12.0 * self._gaussian_blur(colored_contour, 12.0)
+        glow = 1 - np.exp(-self.glow_strength * (near_glow + far_glow))
 
-        neon_layer = np.zeros_like(img)
-        neon_layer[..., 0] = neon_brightness_mask * cb
-        neon_layer[..., 1] = neon_brightness_mask * cg
-        neon_layer[..., 2] = neon_brightness_mask * cr
+        background = 0.6 * img + 0.09 * gray[..., None]
+        lit = background + (1 - background) * glow
+        core_sigma = max(0.1, 0.65 * self.line_width)
+        # Широкое размытие рассеивает свет линии, поэтому усиливаем её сердцевину.
+        core_gain = 2.7 * max(1.0, self.line_width)
+        core = np.clip(core_gain * self._gaussian_blur(contour, core_sigma), 0, 1)[..., None]
+        neon = lit * (1 - core) + 0.98 * core
 
-        out = img * 0.25 + edges + neon_layer * neon_brightness
-
-        return np.clip(out, 0, 255).astype(np.uint8)
-
+        result = np.empty_like(image, dtype=np.uint8)
+        result[..., :3] = np.rint(np.clip(neon, 0, 1) * 255).astype(np.uint8)
+        result[..., 3:] = np.clip(image[..., 3:] * 0.25, 0, 255).astype(np.uint8)
+        return result
