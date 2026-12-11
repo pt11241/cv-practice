@@ -9,7 +9,7 @@ if [ ! -f "$INPUT_IMAGE" ]; then
     exit 1
 fi
 
-OUTPUT_DIR="images/results6"
+OUTPUT_DIR="images/results7"
 mkdir -p "$OUTPUT_DIR"
 
 FILENAME=$(basename -- "$INPUT_IMAGE")

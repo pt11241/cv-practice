@@ -13,35 +13,35 @@
 
 - **Изменение разрешения (`resize`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/results5/cat_resized.jpg -f resize --width 1280 --height 720
+  python run.py -i images/input/cat.jpg -o images/result7/cat_resized.jpg -f resize --width 1280 --height 720
   ```
 - **Оттенки серого (`grayscale`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/res_grayscale.jpg -f grayscale --gray-weights 0.1 0.7 0.2
+  python run.py -i images/input/cat.jpg -o images/result7/res_grayscale.jpg -f grayscale --gray-weights 0.1 0.7 0.2
   ```
 - **Эффект старого фото / Сепия (`antique`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/res_antique.jpg -f antique --vignette-strength 0.4 --vignette-radius 0.9
+  python run.py -i images/input/cat.jpg -o images/result7/res_antique.jpg -f antique --vignette-strength 0.4 --vignette-radius 0.9
   ```
 - **Выцветание (`fade`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/res_fade.jpg -f fade --factor 0.7
+  python run.py -i images/input/cat.jpg -o images/result7/res_fade.jpg -f fade --factor 0.7
   ```
 - **Имитация инфракрасной пленки (`infrared`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/res_infrared.jpg -f infrared --infrared-strength 0.7 --infrared-noise 3
+  python run.py -i images/input/cat.jpg -o images/result7/res_infrared.jpg -f infrared --infrared-strength 0.7 --infrared-noise 3
   ```
 - **Эффект маски / Виньетка (`matte`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/res_matte.jpg -f matte --matte-strength 0.8 --matte-radius 1.2
+  python run.py -i images/input/cat.jpg -o images/result7/res_matte.jpg -f matte --matte-strength 0.8 --matte-radius 1.2
   ```
 - **Царапины и шум (`noise`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/res_noise.jpg -f noise --noise_in_noise 0.25 --scratch_density 0.04 --seed 42 --sepia-strength 0.5
+  python run.py -i images/input/cat.jpg -o images/result7/res_noise.jpg -f noise --noise_in_noise 0.25 --scratch_density 0.04 --seed 42 --sepia-strength 0.5
   ```
 - **Неоновый контур (`neon`):**
   ```bash
-  python run.py -i images/input/cat.jpg -o images/res_neon.jpg -f neon --line-width 1.8 --glow-strength 0.7
+  python run.py -i images/input/cat.jpg -o images/result7/res_neon.jpg -f neon --line-width 1.8 --glow-strength 0.7
   ```
 - **Применение всех фильтров сразу (через bash-скрипт):**
   ```bash

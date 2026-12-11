@@ -82,6 +82,7 @@ class Antique(ImageFilter):
         if self.vignette_strength:
             mask = _ellipse_mask(image.shape, self.vignette_radius)
             sepia *= 1 - self.vignette_strength * mask
+            sepia += 255 * self.vignette_strength * mask
         return sepia.astype(np.uint8)
 
 
